@@ -1,9 +1,16 @@
-import { AppProps } from 'next/app'
-import React, { FC, useEffect } from 'react'
+import NextApp, { AppContext, AppProps } from 'next/app'
+import React, { useEffect } from 'react'
 import Head from 'next/head'
 import { ThemeProvider } from 'styled-components'
 import { GlobalStyle, theme } from '../lib/theme'
 import styled from 'styled-components'
+import { config } from '@fortawesome/fontawesome-svg-core'
+import '@fortawesome/fontawesome-svg-core/styles.css'
+
+// FontAwesome's CSS comes from the stylesheet imported above, not from the <style> FontAwesome
+// would insert at runtime: the Content-Security-Policy (src/proxy.ts) allows no inline style
+// without the request's nonce.
+config.autoAddCss = false
 
 const Layout = styled.div`
     display: flex;
@@ -13,7 +20,7 @@ const Layout = styled.div`
     min-height: 100dvh;
 `
 
-const App: FC<AppProps> = ({ Component, pageProps }) => {
+const App = ({ Component, pageProps }: AppProps) => {
     // Migrate from old 'game' key to new 'gameId' key (backward compatibility)
     useEffect(() => {
         if (typeof window !== 'undefined') {
@@ -55,5 +62,11 @@ const App: FC<AppProps> = ({ Component, pageProps }) => {
         </ThemeProvider>
     )
 }
+
+// Every page renders per request, so its inline <style> can carry that request's CSP nonce
+// (src/proxy.ts, _document.tsx). A getInitialProps here turns off Next's static prerendering for
+// all pages, the 404 and error pages included.
+App.getInitialProps = async (appContext: AppContext) =>
+    NextApp.getInitialProps(appContext)
 
 export default App
