@@ -9,6 +9,12 @@
  * client reads it for the <style> it fills in the browser. Pages therefore render per request
  * (_app.tsx's getInitialProps): a prerendered page couldn't carry a fresh nonce.
  *
+ * The same nonce is in script-src for the scripts Cloudflare injects into each page on its way to
+ * the visitor (bot detection's /cdn-cgi/challenge-platform/): Cloudflare copies the header's
+ * script-src nonce onto them. None of our scripts is inline, so nothing of ours uses it. The
+ * pages are rendered per request and sent no-store (Next does that for them), so a stored page
+ * never meets a newer policy's nonce.
+ *
  * What the app loads besides: its own scripts and CSS (Next's chunks, FontAwesome's stylesheet),
  * the Go stone and board SVGs, click.mp3, the manifest, the API (/api, axios) and the service
  * worker /sw.js (push notifications; the push service itself is the browser's business, not a
@@ -20,7 +26,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 export function contentSecurityPolicy(nonce: string): string {
     return [
         "default-src 'self'",
-        "script-src 'self'",
+        `script-src 'self' 'nonce-${nonce}'`,
         `style-src 'self' 'nonce-${nonce}'`,
         "img-src 'self'",
         "connect-src 'self'",
