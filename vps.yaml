@@ -10,7 +10,7 @@ components:
     uid: 1001                  # owns go.db on the volume (1001:1001, as `vps cutover` copied it)
     memory: 512Mi              # the server: ~120 MB RSS; the start also runs prisma migrate deploy
     memoryRequest: 192Mi
-    health: /                  # the index page is prerendered: no database query
+    health: /                  # the index page: rendered per request (CSP nonce), no database query
     strategy: Recreate         # one SQLite writer: the old pod stops before the new one migrates
     env:
       DATABASE_URL: file:/data/go.db

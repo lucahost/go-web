@@ -1,17 +1,24 @@
 import Document, {
     DocumentContext,
+    DocumentInitialProps,
     Head,
     Html,
     Main,
     NextScript,
 } from 'next/document'
+import { cloneElement } from 'react'
 import { ServerStyleSheet } from 'styled-components'
 
 const APP_NAME = 'go-web'
 const APP_DESCRIPTION = 'play go using our nextjs app'
 
-export default class DocumentClass extends Document {
-    static async getInitialProps(ctx: DocumentContext) {
+// The CSP nonce of this request (src/proxy.ts sends it as x-nonce).
+type Props = DocumentInitialProps & { nonce?: string }
+
+export default class DocumentClass extends Document<Props> {
+    static async getInitialProps(ctx: DocumentContext): Promise<Props> {
+        const header = ctx.req?.headers['x-nonce']
+        const nonce = typeof header === 'string' ? header : undefined
         const sheet = new ServerStyleSheet()
         const originalRenderPage = ctx.renderPage
 
@@ -25,10 +32,14 @@ export default class DocumentClass extends Document {
             const initialProps = await Document.getInitialProps(ctx)
             return {
                 ...initialProps,
+                nonce,
                 styles: (
                     <>
                         {initialProps.styles}
-                        {sheet.getStyleElement()}
+                        {/* The page's CSS as styled-components rendered it: allowed by the nonce. */}
+                        {sheet
+                            .getStyleElement()
+                            .map(el => cloneElement(el, { nonce }))}
                     </>
                 ),
             }
@@ -38,9 +49,12 @@ export default class DocumentClass extends Document {
     }
 
     render() {
+        const { nonce } = this.props
         return (
             <Html dir="ltr" lang="en">
-                <Head>
+                <Head nonce={nonce}>
+                    {/* styled-components' client reads the nonce here for the <style> it fills. */}
+                    <meta nonce={nonce} property="csp-nonce" />
                     <meta content={APP_NAME} name="application-name" />
                     <meta content="yes" name="apple-mobile-web-app-capable" />
                     <meta
@@ -64,7 +78,7 @@ export default class DocumentClass extends Document {
                     <link href="/manifest.json" rel="manifest" />
                     <link href="/favicon.svg" rel="icon" type="image/svg+xml" />
                     <link href="/favicon.ico" rel="shortcut icon" />
-                    <style>{`
+                    <style nonce={nonce}>{`
             html, body, #__next {
               height: 100%;
             }
