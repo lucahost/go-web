@@ -1,15 +1,16 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import prisma from '../../../lib/db'
 import { HttpMethod } from '../../../lib/types'
+import { getSessionUser } from '../../../lib/session'
 import { withTelemetry, logger } from '../../../lib/telemetry'
 import { Subscription } from '@prisma/client'
 
-type SubscriptionResponseData = Subscription | { message: string } | never
+type SubscriptionResponseData =
+    Subscription | { message: string } | { error: string }
 
 type CreateSubscriptionDto = {
-    userId: number
-    subscription: string
-    isGlobal?: boolean
+    subscription?: unknown
+    isGlobal?: unknown
 }
 
 const apiMethod = async (
@@ -19,29 +20,37 @@ const apiMethod = async (
     const { method } = req
 
     switch (method) {
-        case HttpMethod.POST:
-            const { userId, subscription, isGlobal } =
-                req.body as CreateSubscriptionDto
+        case HttpMethod.POST: {
+            const sessionUserId = getSessionUser(req)
+            if (!sessionUserId) {
+                res.status(401).json({ error: 'Unauthorized' })
+                return
+            }
 
-            if (!userId || !subscription) {
-                res.status(400).end('userId and subscription are required')
+            const { subscription, isGlobal } = (req.body ??
+                {}) as CreateSubscriptionDto
+
+            if (typeof subscription !== 'string' || subscription === '') {
+                res.status(400).end('subscription is required')
                 return
             }
 
             const user = await prisma.user.findUnique({
-                where: { id: userId },
+                where: { id: sessionUserId },
             })
 
             if (!user) {
-                res.status(404).end(`user ${userId} does not exist`)
+                res.status(401).json({ error: 'Unauthorized' })
                 return
             }
 
+            const globalFlag = Boolean(isGlobal)
+
             // Check if global subscription already exists for this user
-            if (isGlobal) {
+            if (globalFlag) {
                 const existingGlobal = await prisma.subscription.findFirst({
                     where: {
-                        userId,
+                        userId: sessionUserId,
                         isGlobal: true,
                     },
                 })
@@ -52,7 +61,9 @@ const apiMethod = async (
                         where: { id: existingGlobal.id },
                         data: { subscription },
                     })
-                    logger.debug('Updated global subscription', { userId })
+                    logger.debug('Updated global subscription', {
+                        userId: sessionUserId,
+                    })
                     res.status(200).json(updated)
                     return
                 }
@@ -61,17 +72,18 @@ const apiMethod = async (
             const newSubscription = await prisma.subscription.create({
                 data: {
                     subscription,
-                    userId,
-                    isGlobal: isGlobal ?? false,
+                    userId: sessionUserId,
+                    isGlobal: globalFlag,
                 },
             })
 
             logger.info('Created subscription', {
-                userId,
-                isGlobal: isGlobal ?? false,
+                userId: sessionUserId,
+                isGlobal: globalFlag,
             })
             res.status(201).json(newSubscription)
             break
+        }
 
         default:
             res.setHeader('Allow', [HttpMethod.POST])

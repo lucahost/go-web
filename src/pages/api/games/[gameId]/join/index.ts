@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next'
 import { GameState, HttpMethod, PlayerColor } from '../../../../../lib/types'
 import * as webPush from 'web-push'
 import prisma from '../../../../../lib/db'
+import { getSessionUser } from '../../../../../lib/session'
 import { Game } from '@prisma/client'
 import {
     withTelemetry,
@@ -11,7 +12,7 @@ import {
     pushNotificationsFailedCounter,
 } from '../../../../../lib/telemetry'
 
-type JoinGameResponseData = Game | never
+type JoinGameResponseData = Game | { error: string }
 
 webPush.setVapidDetails(
     `mailto:${process.env.WEB_PUSH_EMAIL}`,
@@ -26,44 +27,64 @@ const JoinApi = async (
     const {
         query: { gameId },
         method,
-        body,
     } = req
 
     switch (method) {
-        case HttpMethod.POST:
-            const { userId, subscription } = body
+        case HttpMethod.POST: {
+            const sessionUserId = getSessionUser(req)
+            if (!sessionUserId) {
+                res.status(401).json({ error: 'Unauthorized' })
+                return
+            }
+
+            const { subscription } = (req.body ?? {}) as {
+                subscription?: unknown
+            }
             const gId = Number(gameId)
-            const uId = Number(userId)
-            if (isNaN(gId)) {
+            if (!Number.isInteger(gId) || gId <= 0) {
                 res.status(400).end(`invalid gameId ${gameId}`)
-                break
+                return
             }
-            if (isNaN(uId)) {
-                res.status(400).end(`invalid userId ${userId}`)
-                break
+
+            const user = await prisma.user.findUnique({
+                where: { id: sessionUserId },
+            })
+            if (!user) {
+                res.status(401).json({ error: 'Unauthorized' })
+                return
             }
+
             const existingGame = await prisma.game.findUnique({
                 where: { id: gId },
+                include: { players: true },
             })
 
             if (!existingGame) {
                 res.status(404).end(`game with id ${gId} does not exist`)
-                break
+                return
             }
 
-            // test if user is already in game, return game
-            const existingUserGame = await prisma.userGame.findFirst({
-                where: { userId: uId, gameId: gId },
-            })
-            if (existingUserGame) {
+            // If the signed-in user is already in the game, return it idempotently
+            const alreadyInGame = existingGame.players.some(
+                p => p.userId === sessionUserId
+            )
+            if (alreadyInGame) {
                 res.status(200).json(existingGame)
+                return
+            }
+
+            if (
+                existingGame.players.length >= 2 ||
+                existingGame.gameState !== GameState.INITIALIZED
+            ) {
+                res.status(403).json({ error: 'Game is already full' })
                 return
             }
 
             await prisma.userGame.create({
                 data: {
                     playerColor: PlayerColor.BLACK,
-                    userId: uId,
+                    userId: sessionUserId,
                     gameId: existingGame.id,
                 },
             })
@@ -71,7 +92,7 @@ const JoinApi = async (
             // Update board's currentPlayer to the joining BLACK player
             const board = JSON.parse(existingGame.board)
             board.currentPlayer = {
-                userId: uId,
+                userId: sessionUserId,
                 gameId: gId,
                 playerColor: PlayerColor.BLACK,
             }
@@ -82,18 +103,21 @@ const JoinApi = async (
                     board: JSON.stringify(board),
                     gameState: GameState.RUNNING,
                     currentPlayerColor: PlayerColor.BLACK,
-                    currentPlayerId: uId,
+                    currentPlayerId: sessionUserId,
                 },
             })
 
             gameJoinsCounter.add(1, { gameId: String(gId) })
-            logger.info('Player joined game', { gameId: gId, userId: uId })
+            logger.info('Player joined game', {
+                gameId: gId,
+                userId: sessionUserId,
+            })
 
-            if (subscription) {
+            if (typeof subscription === 'string' && subscription !== '') {
                 await prisma.subscription.create({
                     data: {
                         subscription,
-                        userId,
+                        userId: sessionUserId,
                         gameId: gId,
                     },
                 })
@@ -105,13 +129,13 @@ const JoinApi = async (
 
             // Send push notifications to game subscribers (fire and forget)
             existingSubscriptions.forEach((sub: any) => {
-                const subscription = JSON.parse(sub.subscription)
+                const parsedSub = JSON.parse(sub.subscription)
                 webPush
                     .sendNotification(
-                        subscription,
+                        parsedSub,
                         JSON.stringify({
                             title: 'A Player joined your game!',
-                            message: `${userId} just joined your game, click this message to start it!`,
+                            message: `${user.name} just joined your game, click this message to start it!`,
                         })
                     )
                     .then(() => {
@@ -136,10 +160,10 @@ const JoinApi = async (
             })
 
             globalSubscriptions.forEach((sub: any) => {
-                const subscription = JSON.parse(sub.subscription)
+                const parsedSub = JSON.parse(sub.subscription)
                 webPush
                     .sendNotification(
-                        subscription,
+                        parsedSub,
                         JSON.stringify({
                             type: 'GAME_STARTED',
                             title: 'Spiel gestartet!',
@@ -166,8 +190,9 @@ const JoinApi = async (
 
             res.status(200).json(updatedGame)
             break
+        }
         default:
-            res.setHeader('Allow', [HttpMethod.GET, HttpMethod.POST])
+            res.setHeader('Allow', [HttpMethod.POST])
             res.status(405).end(`Method ${method} Not Allowed`)
     }
 }

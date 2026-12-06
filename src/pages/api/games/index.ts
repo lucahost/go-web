@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next'
 import * as webPush from 'web-push'
 import prisma from '../../../lib/db'
 import { start } from '../../../lib/game'
+import { getSessionUser } from '../../../lib/session'
 import { HttpMethod, PlayerColor } from '../../../lib/types'
 import {
     withTelemetry,
@@ -18,12 +19,11 @@ webPush.setVapidDetails(
     process.env.WEB_PUSH_PRIVATE_KEY ?? ''
 )
 
-type GameResponseData = Game[] | Game | never
+type GameResponseData = Game[] | Game | { error: string }
 
 type CreateGameDto = {
-    userId: number
-    title: string
-    subscription?: string
+    title?: unknown
+    subscription?: unknown
 }
 
 const apiMethod = async (
@@ -31,26 +31,38 @@ const apiMethod = async (
     res: NextApiResponse<GameResponseData>
 ) => {
     const { method } = req
-    const { userId, title, subscription } = req.body as CreateGameDto
 
     switch (method) {
-        case HttpMethod.GET:
+        case HttpMethod.GET: {
             const games = await prisma.game.findMany()
             logger.debug('Listed games', { count: games.length })
             res.status(200).json(games)
             break
-        case HttpMethod.POST:
+        }
+        case HttpMethod.POST: {
+            const sessionUserId = getSessionUser(req)
+            if (!sessionUserId) {
+                res.status(401).json({ error: 'Unauthorized' })
+                return
+            }
+
+            const { title, subscription } = (req.body ?? {}) as CreateGameDto
+            if (typeof title !== 'string' || title.trim() === '') {
+                res.status(400).json({ error: 'title is required' })
+                return
+            }
+
             const author = await prisma.user.findUnique({
-                where: { id: userId },
+                where: { id: sessionUserId },
             })
 
             if (!author) {
-                res.status(400).end(`user ${userId} does not exist.`)
-                break
+                res.status(401).json({ error: 'Unauthorized' })
+                return
             }
 
             const gameData = {
-                title: title,
+                title: title.trim(),
                 board: JSON.stringify(start()),
             }
             try {
@@ -73,10 +85,10 @@ const apiMethod = async (
                     },
                 })
 
-                if (subscription) {
+                if (typeof subscription === 'string' && subscription !== '') {
                     await prisma.subscription.create({
                         data: {
-                            subscription: subscription,
+                            subscription,
                             userId: author.id,
                             gameId: newGame.id,
                         },
@@ -86,7 +98,7 @@ const apiMethod = async (
                 gamesCreatedCounter.add(1)
                 logger.info('Game created', {
                     gameId: newGame.id,
-                    title,
+                    title: gameData.title,
                     authorId: author.id,
                 })
 
@@ -101,14 +113,14 @@ const apiMethod = async (
                     // Don't notify the creator about their own game
                     if (sub.userId === author.id) return
 
-                    const subscription = JSON.parse(sub.subscription)
+                    const parsedSub = JSON.parse(sub.subscription)
                     webPush
                         .sendNotification(
-                            subscription,
+                            parsedSub,
                             JSON.stringify({
                                 type: 'NEW_GAME_CREATED',
                                 title: 'Neues Spiel verfügbar!',
-                                message: `Ein neues Spiel "${title}" wurde erstellt`,
+                                message: `Ein neues Spiel "${gameData.title}" wurde erstellt`,
                                 data: { game: newGame },
                             })
                         )
@@ -129,10 +141,17 @@ const apiMethod = async (
                         })
                 })
             } catch (err) {
-                logger.error('Failed to create game', err, { userId, title })
+                logger.error('Failed to create game', err, {
+                    userId: sessionUserId,
+                    title: gameData.title,
+                })
+                if (!res.writableEnded) {
+                    res.status(500).json({ error: 'Failed to create game' })
+                }
             }
 
             break
+        }
         default:
             res.setHeader('Allow', [HttpMethod.GET, HttpMethod.POST])
             res.status(405).end(`Method ${method} Not Allowed`)

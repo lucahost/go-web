@@ -22,6 +22,6 @@ components:
       OTEL_DEPLOYMENT_ENVIRONMENT: production
       OTEL_EXPORTER_OTLP_ENDPOINT: http://172.17.0.1:4317
       OTEL_LOG_LEVEL: info
-    secretEnv: [web-env]       # deploy/secrets/web-env/: WEB_PUSH_PRIVATE_KEY, WEB_PUSH_EMAIL
+    secretEnv: [web-env]       # deploy/secrets/web-env/: WEB_PUSH_PRIVATE_KEY, WEB_PUSH_EMAIL, SESSION_SECRET
     writable: [/app/.next/cache]
     volumes: {data: /data}     # go.db and its journal: SQLite needs the directory writable

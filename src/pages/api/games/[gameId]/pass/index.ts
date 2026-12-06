@@ -3,6 +3,7 @@ import { GameState, GoBoard, HttpMethod } from '../../../../../lib/types'
 import * as webPush from 'web-push'
 import prisma from '../../../../../lib/db'
 import { pass } from '../../../../../lib/game'
+import { getSessionUser } from '../../../../../lib/session'
 import {
     withTelemetry,
     logger,
@@ -22,12 +23,17 @@ const PassApi = async (req: NextApiRequest, res: NextApiResponse) => {
         query: { gameId },
         method,
     } = req
-    const { userId } = req.body
 
     switch (method) {
-        case HttpMethod.POST:
+        case HttpMethod.POST: {
+            const sessionUserId = getSessionUser(req)
+            if (!sessionUserId) {
+                res.status(401).json({ error: 'Unauthorized' })
+                return
+            }
+
             const gId = Number(gameId)
-            if (!gId) {
+            if (!Number.isInteger(gId) || gId <= 0) {
                 res.status(400).json({
                     error: 'Invalid gameId',
                     message: `gameId must be a number, got: ${gameId}`,
@@ -55,13 +61,27 @@ const PassApi = async (req: NextApiRequest, res: NextApiResponse) => {
 
             let goBoard = JSON.parse(game.board) as GoBoard
 
+            if (
+                !game.currentPlayer ||
+                game.currentPlayer.userId !== sessionUserId ||
+                !goBoard.currentPlayer ||
+                goBoard.currentPlayer.userId !== sessionUserId
+            ) {
+                res.status(403).json({
+                    error: 'Not your turn',
+                    message: 'Cannot pass: it is not your turn',
+                    gameId: gId,
+                })
+                return
+            }
+
             try {
-                goBoard = pass(game, goBoard, userId)
+                goBoard = pass(game, goBoard, sessionUserId)
             } catch (err) {
                 const message = err instanceof Error ? err.message : String(err)
                 logger.error('Pass failed', {
                     gameId: gId,
-                    userId,
+                    userId: sessionUserId,
                     error: message,
                 })
                 res.status(400).json({
@@ -98,7 +118,7 @@ const PassApi = async (req: NextApiRequest, res: NextApiResponse) => {
                         subscription,
                         JSON.stringify({
                             title: 'A pass in your game was made!',
-                            message: `${userId} just passed!`,
+                            message: `${sessionUserId} just passed!`,
                         })
                     )
                     .then(() => {
@@ -155,6 +175,7 @@ const PassApi = async (req: NextApiRequest, res: NextApiResponse) => {
 
             res.status(200).json(goBoard)
             return
+        }
         default:
             res.setHeader('Allow', [HttpMethod.POST])
             res.status(405).end(`Method ${method} Not Allowed`)

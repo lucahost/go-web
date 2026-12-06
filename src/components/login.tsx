@@ -167,7 +167,11 @@ const Login: FC = () => {
                 })
                 .catch(e => {
                     console.error('Login failed:', e)
-                    setError('Fehler bei Anmeldung')
+                    if (axios.isAxiosError(e) && e.response?.status === 409) {
+                        setError('Name ist bereits vergeben')
+                    } else {
+                        setError('Fehler bei Anmeldung')
+                    }
                     setLoading(false)
                 })
         }

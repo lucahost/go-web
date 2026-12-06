@@ -25,6 +25,7 @@ export type Game = {
     updatedAt: Date
     gameState: number
     author: User | null
+    authorId?: number | null
     currentPlayer: Player | UserGame | null
     players?: Player[]
     board?: GoBoard | string

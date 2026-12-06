@@ -270,7 +270,6 @@ const GamePage: FC = () => {
             if (sub) {
                 axios
                     .post('/api/subscriptions', {
-                        userId: localUser.id,
                         subscription: JSON.stringify(sub),
                         isGlobal: true,
                     })
@@ -283,6 +282,21 @@ const GamePage: FC = () => {
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [localUser?.subscription, registration?.pushManager, setLocalUser])
+
+    // Validate that cached localStorage user still has a matching server session
+    useEffect(() => {
+        if (!localUser?.id) return
+        axios
+            .get<User>(`/api/users/${localUser.id}`)
+            .then(r => {
+                if (r.status !== 200) {
+                    setLocalUser(null)
+                }
+            })
+            .catch(() => {
+                setLocalUser(null)
+            })
+    }, [localUser?.id, setLocalUser])
 
     // Check if game exists
     useEffect(() => {
@@ -338,22 +352,37 @@ const GamePage: FC = () => {
             setLoading(true)
             try {
                 const response = await axios.post(`/api/games/${gameId}/join`, {
-                    userId: localUser.id,
                     subscription: localUser.subscription,
                 })
                 if (response.status === 200) {
                     setStoredGameId(response.data.id)
                     setLocalGame(response.data)
                 }
-            } catch {
-                setError('Fehler beim Beitreten')
+            } catch (err) {
+                if (axios.isAxiosError(err) && err.response?.status === 401) {
+                    setLocalUser(null)
+                } else if (
+                    axios.isAxiosError(err) &&
+                    err.response?.status === 403
+                ) {
+                    setError('Spiel ist bereits voll')
+                } else {
+                    setError('Fehler beim Beitreten')
+                }
             } finally {
                 setLoading(false)
             }
         }
 
         joinGame()
-    }, [localUser, gameId, gameExists, storedGameId, setStoredGameId])
+    }, [
+        localUser,
+        gameId,
+        gameExists,
+        storedGameId,
+        setStoredGameId,
+        setLocalUser,
+    ])
 
     const handleLogout = useCallback(async () => {
         await subscription?.unsubscribe()
@@ -384,12 +413,7 @@ const GamePage: FC = () => {
         isPassingRef.current = true
         setIsPassing(true)
         try {
-            const response = await axios.post(
-                `/api/games/${localGame.id}/pass`,
-                {
-                    userId: localUser?.id,
-                }
-            )
+            const response = await axios.post(`/api/games/${localGame.id}/pass`)
 
             if (response.status === 200) {
                 // Fetch updated game state after successful pass
@@ -401,7 +425,10 @@ const GamePage: FC = () => {
                 }
             }
         } catch (err) {
-            if (axios.isAxiosError(err) && err.response?.status === 400) {
+            if (
+                axios.isAxiosError(err) &&
+                (err.response?.status === 400 || err.response?.status === 403)
+            ) {
                 setPassMessage('Warte auf den anderen Spieler')
             } else {
                 setPassMessage('Fehler beim Passen')
