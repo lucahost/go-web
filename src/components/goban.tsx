@@ -521,11 +521,22 @@ const Goban: FC<Props> = props => {
                                 ...field,
                                 color: currentPlayer.playerColor,
                             },
-                            userId: localUser?.id,
                         })
                         .then(async r => {
                             if (r.status === 200) {
                                 await loadGame()
+                            }
+                        })
+                        .catch(e => {
+                            console.error('Move failed:', e)
+                            if (
+                                axios.isAxiosError(e) &&
+                                e.response?.status === 403
+                            ) {
+                                addErrorMessage('Not your turn')
+                                loadGame()
+                            } else {
+                                addErrorMessage('Invalid move')
                             }
                         })
                 }
@@ -537,7 +548,6 @@ const Goban: FC<Props> = props => {
             board,
             game?.gameState,
             gameId,
-            localUser?.id,
             clickSound,
             loadGame,
         ]

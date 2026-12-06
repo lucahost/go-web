@@ -18,6 +18,7 @@ const die = msg => {
 
 const url = process.env.DATABASE_URL ?? ''
 if (!/^file:\//.test(url)) die(`DATABASE_URL must be an absolute file: URL, not '${url}'`)
+if (!process.env.SESSION_SECRET) die('SESSION_SECRET must be set in production')
 const db = url.slice('file:'.length)
 
 let st = null

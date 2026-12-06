@@ -282,6 +282,7 @@ const ErrorMessage = styled.p`
 type GameWithAnimation = Game & { isNew?: boolean }
 
 interface GameListItemProps {
+    canDelete: boolean
     game: GameWithAnimation
     onSelect: (game: Game) => void
     onDelete: (e: React.MouseEvent, gameId: number) => void
@@ -289,7 +290,7 @@ interface GameListItemProps {
 }
 
 const GameListItem: FC<GameListItemProps> = React.memo(
-    ({ game, onSelect, onDelete, onAnimationEnd }) => {
+    ({ canDelete, game, onSelect, onDelete, onAnimationEnd }) => {
         const handleSelect = useCallback(() => onSelect(game), [game, onSelect])
         const handleDelete = useCallback(
             (e: React.MouseEvent) => onDelete(e, game.id),
@@ -341,13 +342,15 @@ const GameListItem: FC<GameListItemProps> = React.memo(
                         {new Date(game.updatedAt).toLocaleString('de-CH')}
                     </GameDate>
                 </GameDetails>
-                <DeleteButton
-                    aria-label="Spiel löschen"
-                    onClick={handleDelete}
-                    type="button"
-                >
-                    <FontAwesomeIcon icon="trash" />
-                </DeleteButton>
+                {canDelete && (
+                    <DeleteButton
+                        aria-label="Spiel löschen"
+                        onClick={handleDelete}
+                        type="button"
+                    >
+                        <FontAwesomeIcon icon="trash" />
+                    </DeleteButton>
+                )}
             </GameCard>
         )
     }
@@ -468,13 +471,17 @@ const GameList: FC = () => {
                 setLoading(true)
                 axios
                     .post<Game>(url, {
-                        title: gameTitle,
-                        userId: localUser.id,
                         subscription: localUser.subscription,
                     })
                     .then(r => {
                         if (r.status === 200) {
-                            setGames([...games, r.data])
+                            setGames(prev =>
+                                prev.some(g => g.id === r.data.id)
+                                    ? prev.map(g =>
+                                          g.id === r.data.id ? r.data : g
+                                      )
+                                    : [...prev, r.data]
+                            )
                             setGameId(r.data.id)
                         }
                         setError(null)
@@ -482,14 +489,20 @@ const GameList: FC = () => {
                     })
                     .catch(e => {
                         console.error('Failed to join game:', e)
-                        setError('Fehler beim Spiel erstellen')
+                        if (
+                            axios.isAxiosError(e) &&
+                            e.response?.status === 403
+                        ) {
+                            setError('Spiel ist bereits voll')
+                        } else {
+                            setError('Fehler beim Beitreten')
+                        }
                         setLoading(false)
                     })
-                setGameId(game.id)
             }
         },
 
-        [setGameId, localUser, gameTitle, games]
+        [setGameId, localUser]
     )
 
     const handleCreateGame = useCallback(() => {
@@ -499,7 +512,6 @@ const GameList: FC = () => {
             axios
                 .post<Game>(url, {
                     title: gameTitle,
-                    userId: localUser.id,
                     subscription: localUser.subscription,
                 })
                 .then(r => {
@@ -538,7 +550,11 @@ const GameList: FC = () => {
                 })
                 .catch(e => {
                     console.error('Failed to delete game:', e)
-                    setError('Fehler beim Löschen')
+                    if (axios.isAxiosError(e) && e.response?.status === 403) {
+                        setError('Nur der Ersteller kann dieses Spiel löschen')
+                    } else {
+                        setError('Fehler beim Löschen')
+                    }
                     setLoading(false)
                 })
         },
@@ -575,6 +591,10 @@ const GameList: FC = () => {
                 games.map(game => (
                     <GameListItem
                         key={game.id}
+                        canDelete={
+                            localUser !== null &&
+                            (game.authorId ?? game.author?.id) === localUser.id
+                        }
                         game={game}
                         onAnimationEnd={handleAnimationEnd}
                         onDelete={handleDeleteGame}

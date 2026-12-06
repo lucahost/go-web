@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next'
 import * as webPush from 'web-push'
 import { HttpMethod, Game, GoBoard, Player } from '../../../../lib/types'
 import prisma from '../../../../lib/db'
+import { getSessionUser } from '../../../../lib/session'
 import {
     withTelemetry,
     logger,
@@ -17,7 +18,7 @@ webPush.setVapidDetails(
 )
 
 type GameResponse =
-    Game | { deleted: boolean } | { error: string; gameId: number } | never
+    Game | { deleted: boolean } | { error: string; gameId?: number }
 
 const GameApi = async (
     req: NextApiRequest,
@@ -28,14 +29,14 @@ const GameApi = async (
         method,
     } = req
 
-    const gId = Number(gameId)
-    if (isNaN(gId)) {
-        res.status(400).end(`${gId} is not a valid gameId`)
-        return
-    }
-
     switch (method) {
-        case HttpMethod.GET:
+        case HttpMethod.GET: {
+            const gId = Number(gameId)
+            if (!Number.isInteger(gId) || gId <= 0) {
+                res.status(400).end(`${gameId} is not a valid gameId`)
+                return
+            }
+
             const existingGame = await prisma.game.findUnique({
                 where: {
                     id: gId,
@@ -76,8 +77,21 @@ const GameApi = async (
                 res.status(404).end()
             }
             break
+        }
 
-        case HttpMethod.DELETE:
+        case HttpMethod.DELETE: {
+            const sessionUserId = getSessionUser(req)
+            if (!sessionUserId) {
+                res.status(401).json({ error: 'Unauthorized' })
+                return
+            }
+
+            const gId = Number(gameId)
+            if (!Number.isInteger(gId) || gId <= 0) {
+                res.status(400).end(`${gameId} is not a valid gameId`)
+                return
+            }
+
             const gameToDelete = await prisma.game.findUnique({
                 where: { id: gId },
             })
@@ -85,6 +99,23 @@ const GameApi = async (
             if (!gameToDelete) {
                 logger.warn('Game not found for deletion', { gameId: gId })
                 res.status(404).end(`Game ${gId} not found`)
+                return
+            }
+
+            // Fail closed: games without an author cannot be deleted via the API.
+            if (
+                gameToDelete.authorId === null ||
+                gameToDelete.authorId !== sessionUserId
+            ) {
+                logger.warn('Forbidden game deletion attempt', {
+                    gameId: gId,
+                    sessionUserId,
+                    authorId: gameToDelete.authorId,
+                })
+                res.status(403).json({
+                    error: 'Only the game creator can delete this game',
+                    gameId: gId,
+                })
                 return
             }
 
@@ -117,7 +148,7 @@ const GameApi = async (
                 return
             }
 
-            logger.info('Game deleted', { gameId: gId })
+            logger.info('Game deleted', { gameId: gId, sessionUserId })
             gamesDeletedCounter.add(1)
 
             // Broadcast GAME_DELETED to all global subscribers (fire and forget)
@@ -152,6 +183,7 @@ const GameApi = async (
 
             res.status(200).json({ deleted: true })
             break
+        }
 
         default:
             res.setHeader('Allow', [HttpMethod.GET, HttpMethod.DELETE])

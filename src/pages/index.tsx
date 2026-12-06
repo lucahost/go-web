@@ -276,7 +276,6 @@ const HomePage: FC = () => {
             if (sub) {
                 axios
                     .post('/api/subscriptions', {
-                        userId: localUser.id,
                         subscription: JSON.stringify(sub),
                         isGlobal: true,
                     })
@@ -394,9 +393,7 @@ const HomePage: FC = () => {
             setIsPassing(true)
             const url = `/api/games/${gameId}/pass`
             try {
-                const r = await axios.post<Game>(url, {
-                    userId: localUser?.id,
-                })
+                const r = await axios.post<Game>(url)
                 if (r.status === 200) {
                     // Fetch updated game state after successful pass
                     const gameResponse = await axios.get(`/api/games/${gameId}`)
@@ -406,7 +403,11 @@ const HomePage: FC = () => {
                 }
             } catch (err) {
                 console.error('Pass failed', err)
-                if (axios.isAxiosError(err) && err.response?.status === 400) {
+                if (
+                    axios.isAxiosError(err) &&
+                    (err.response?.status === 400 ||
+                        err.response?.status === 403)
+                ) {
                     setPassMessage('Warte auf den anderen Spieler')
                     // Fetch updated game state to sync with backend
                     try {

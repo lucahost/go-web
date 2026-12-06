@@ -1,10 +1,10 @@
 ﻿import type { NextApiRequest, NextApiResponse } from 'next'
 import { User } from '@prisma/client'
 import { HttpMethod } from '../../../lib/types'
-
-type UserResponseData = User
-
+import { getSessionUser } from '../../../lib/session'
 import prisma from '../../../lib/db'
+
+type UserResponseData = User | { error: string }
 
 const apiMethod = async (
     req: NextApiRequest,
@@ -14,12 +14,24 @@ const apiMethod = async (
     const { userId } = req.query
 
     switch (method) {
-        case HttpMethod.GET:
+        case HttpMethod.GET: {
+            const sessionUserId = getSessionUser(req)
+            if (!sessionUserId) {
+                res.status(401).json({ error: 'Unauthorized' })
+                return
+            }
+
             const uId = Number(userId)
-            if (isNaN(uId)) {
+            if (!Number.isInteger(uId) || uId <= 0) {
                 res.status(400).end(`${userId} is not a valid userId`)
                 return
             }
+
+            if (sessionUserId !== uId) {
+                res.status(403).json({ error: 'Forbidden' })
+                return
+            }
+
             const existingUser = await prisma.user.findUnique({
                 where: {
                     id: uId,
@@ -31,8 +43,9 @@ const apiMethod = async (
                 res.status(404).end()
             }
             break
+        }
         default:
-            res.setHeader('Allow', [HttpMethod.GET, HttpMethod.POST])
+            res.setHeader('Allow', [HttpMethod.GET])
             res.status(405).end(`Method ${method} Not Allowed`)
     }
 }
