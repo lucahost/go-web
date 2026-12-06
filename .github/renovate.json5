@@ -20,5 +20,16 @@
       matchPackageNames: ['effect'],
       allowedVersions: '<4',
     },
+    {
+      // Every package.json override pins a transitive dependency. For an
+      // in-range update, npm's default (update-lockfile) runs
+      // `npm install <name>@<version>`, which makes it a direct dependency
+      // that clashes with its own override (EOVERRIDE) and fails the whole
+      // "js non-major" group (#51). Bumping the override line instead lets a
+      // plain `npm install --package-lock-only` update the lockfile.
+      description: 'Bump npm overrides instead of lockfile-only updates',
+      matchDepTypes: ['overrides'],
+      rangeStrategy: 'bump',
+    },
   ],
 }
