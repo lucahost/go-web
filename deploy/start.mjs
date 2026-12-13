@@ -19,6 +19,17 @@ const die = msg => {
 const url = process.env.DATABASE_URL ?? ''
 if (!/^file:\//.test(url)) die(`DATABASE_URL must be an absolute file: URL, not '${url}'`)
 if (!process.env.SESSION_SECRET) die('SESSION_SECRET must be set in production')
+// The API's cross-origin check (src/lib/cross-origin.ts) compares Origin with it exactly.
+const isOrigin = value => {
+    try {
+        const u = new URL(value)
+        return /^https?:$/.test(u.protocol) && u.origin === value
+    } catch {
+        return false
+    }
+}
+const origin = process.env.GO_WEB_ORIGIN ?? ''
+if (!isOrigin(origin)) die(`GO_WEB_ORIGIN must be the app's public origin, like https://go.hostettler.io, not '${origin}'`)
 const db = url.slice('file:'.length)
 
 let st = null
