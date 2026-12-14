@@ -1,6 +1,8 @@
 /**
- * The Content-Security-Policy of every page, with a fresh nonce per request (Next's proxy, which
- * was middleware before Next 16).
+ * Next's proxy (middleware before Next 16; Node.js runtime) does two things:
+ *  - the API: refuses state-changing requests from other origins (lib/cross-origin.ts), here for
+ *    every route under /api, so none can forget it;
+ *  - pages: the Content-Security-Policy, with a fresh nonce per request.
  *
  * Why a nonce: styled-components renders each page's CSS on the server into an inline <style>
  * (_document.tsx), and its content differs per page and render, so no fixed hash can allow it.
@@ -22,6 +24,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
+import { ownOrigin, passesCrossOriginCheck } from './lib/cross-origin'
 
 export function contentSecurityPolicy(nonce: string): string {
     return [
@@ -38,7 +41,21 @@ export function contentSecurityPolicy(nonce: string): string {
     ].join('; ')
 }
 
+function isApi(pathname: string): boolean {
+    return pathname === '/api' || pathname.startsWith('/api/')
+}
+
 export function proxy(request: NextRequest) {
+    if (isApi(request.nextUrl.pathname)) {
+        if (!passesCrossOriginCheck(request, ownOrigin())) {
+            return NextResponse.json(
+                { error: 'Cross-origin request refused' },
+                { status: 403 }
+            )
+        }
+        return NextResponse.next()
+    }
+
     // 128 random bits, base64 (the proxy runs on Node.js, Next 16's default).
     const nonce = randomBytes(16).toString('base64')
     const headers = new Headers(request.headers)
@@ -51,7 +68,7 @@ export function proxy(request: NextRequest) {
     return response
 }
 
-// Pages only: not the API, not Next's static files and not the files of public/ (they have a dot).
+// Pages (not Next's static files, not the files of public/: they have a dot) and all of the API.
 export const config = {
-    matcher: ['/((?!api/|_next/|.*\\.).*)'],
+    matcher: ['/((?!api/|_next/|.*\\.).*)', '/api/:path*'],
 }

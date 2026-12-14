@@ -14,6 +14,9 @@ components:
     strategy: Recreate         # one SQLite writer: the old pod stops before the new one migrates
     env:
       DATABASE_URL: file:/data/go.db
+      # The app's public origin (tenants/go-web.yaml site.host): the API refuses state-changing
+      # requests from any other (src/lib/cross-origin.ts). deploy/start.mjs requires it.
+      GO_WEB_ORIGIN: https://go.hostettler.io
       # Set here, so .env's development defaults (also in the image) never apply. Pods reach
       # SigNoz's ingester on docker0 (tenant egress otlp).
       OTEL_ENABLED: "true"
