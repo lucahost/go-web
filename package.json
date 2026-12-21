@@ -85,7 +85,7 @@
     "overrides": {
         "jsdom": "^31.3.0",
         "test-exclude": "^8.0.0",
-        "chevrotain": "^13.3.0",
+        "chevrotain": "^13.4.0",
         "lodash-es": "^4.18.1",
         "effect": "^3.22.6"
     }
